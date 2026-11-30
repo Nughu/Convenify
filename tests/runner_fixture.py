@@ -1,6 +1,7 @@
 """Offline subprocess fixture used by the desktop process-runner integration test."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -29,5 +30,19 @@ elif job["mode"] == "flood":
     for number in range(10000):
         print("Output line " + str(number), flush=True)
     print("@@CONVENIFY@@" + json.dumps(dict(event="artifact", path="fixture", label="fixture")), flush=True)
+elif job["mode"] == "watchdog":
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "GUI"))
+    from process_watchdog import stream_command
+    fixture = root / "tests" / "download_fixture.py"
+    code = stream_command([sys.executable, "-u", fixture, "hang"], cwd=root,
+                          env=os.environ.copy(), idle_timeout=0.5)
+    if code != 124:
+        raise SystemExit(2)
+    code = stream_command([sys.executable, "-u", fixture, "exit"], cwd=root,
+                          env=os.environ.copy(), idle_timeout=2)
+    if code != 7:
+        raise SystemExit(2)
+    print("WATCHDOG_RECOVERED", flush=True)
 else:
     raise SystemExit(7)

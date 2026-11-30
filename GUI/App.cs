@@ -436,6 +436,7 @@ namespace Convenify.Desktop
             PathField(connection, prefix + "cookies", "Cookies file (optional)", "", "file");
             Text(connection, prefix + "proxy", "Proxy URL (optional)");
             Text(connection, prefix + "request_delay", "Delay between requests in seconds (blank = default)");
+            Text(connection, prefix + "idle_timeout", "Stop an unresponsive download after minutes (0 = never)", "15");
             PathField(connection, prefix + "temp_path", "Temporary data folder (optional)", "");
         }
 
@@ -706,7 +707,7 @@ namespace Convenify.Desktop
                 string p = sync ? "s." : "d.";
                 job["action"] = sync ? "sync" : "download";
                 Require(p + "output", "Choose a music folder.");
-                foreach (string key in new[] { "output", "format", "workers", "search_results", "match_threshold", "match_overrides", "cookies", "temp_path", "proxy", "request_delay" }) job[key] = Get(p + key);
+                foreach (string key in new[] { "output", "format", "workers", "search_results", "match_threshold", "match_overrides", "cookies", "temp_path", "proxy", "request_delay", "idle_timeout" }) job[key] = Get(p + key);
                 if (Visible(p + "quality")) job["quality"] = Get(p + "quality");
                 foreach (string key in new[] { "m3u", "no_youtube_music", "no_match_cache", "redownload" }) job[key] = On(p + key);
                 job["verify_existing"] = Visible(p + "verify_existing") && On(p + "verify_existing");

@@ -590,7 +590,12 @@ class YouTubeMatcher:
             # Repeated URLs across searches count once, using their latest result.
             rejections[url] = reason.split(' (', 1)[0]
 
-    def _inspect_stage(self, track, entries, seen, manual=False, rejections=None):
+    def _inspect_stage(self, track, entries, seen, manual=False, rejections=None, inspections=None):
+        # Keep raw video metadata for this track, including failed inspections.
+        # A later search may add useful music credits, so re-evaluate its merged
+        # metadata instead of either fetching the video again or discarding it.
+        if inspections is None:
+            inspections = {}
         shortlist = {}
         for item in entries or []:
             if not isinstance(item, dict):
@@ -609,12 +614,22 @@ class YouTubeMatcher:
             if url not in shortlist or priority > shortlist[url][0]:
                 shortlist[url] = (priority, item)
         accepted = []
-        for _, item in sorted(shortlist.values(), key=lambda pair: pair[0], reverse=True)[:self.config.inspect_results]:
+        ordered = sorted(shortlist.values(), key=lambda pair: pair[0], reverse=True)[:self.config.inspect_results]
+        for index, (_, item) in enumerate(ordered, 1):
             url = youtube_url(item.get('webpage_url') or item.get('url') or item.get('id'))
             try:
-                detail = self.provider.inspect(url)
-                if not detail or detail.get('_type') in ('playlist', 'multi_video'):
-                    raise ValueError('no individual video metadata')
+                if url not in inspections:
+                    self.logger.info('Checking recording {}/{} for {}: {}'.format(index, len(ordered), track, url))
+                    # Set the failure marker first: an exception must not cause
+                    # every fallback search to retry the same broken extractor.
+                    inspections[url] = None
+                    detail = self.provider.inspect(url)
+                    if not detail or detail.get('_type') in ('playlist', 'multi_video'):
+                        raise ValueError('no individual video metadata')
+                    inspections[url] = dict(detail)
+                detail = inspections[url]
+                if detail is None:
+                    continue
                 # Preserve optional music metadata when the video extractor lacks it.
                 merged = dict(item)
                 merged.update({k: v for k, v in detail.items() if v is not None and v != '' and v != []})
@@ -645,15 +660,16 @@ class YouTubeMatcher:
         """Yield validated alternatives lazily; downloading never reruns a search."""
         seen = set()
         rejections = {}
+        inspections = {}
         override = self.store.override(track)
         if override:
-            yield from self._inspect_stage(track, [{'url': override}], seen, manual=True)
+            yield from self._inspect_stage(track, [{'url': override}], seen, manual=True, inspections=inspections)
             raise NoReliableMatch('The manual YouTube selection could not be downloaded/validated.')
         cached = self.store.cached(track) if self.config.use_cache else None
         if cached:
             # Cached entries must pass today's metadata checks too.
             yield from self._inspect_stage(track, [{'url': cached, 'title': track.name,
-                                                    '_source': 'cache'}], seen, rejections=rejections)
+                                                    '_source': 'cache'}], seen, rejections=rejections, inspections=inspections)
         query = '{} {}'.format(track.artists[0], track.name)
         queries = list(dict.fromkeys([query, '{} {}'.format(' '.join(track.artists), track.name),
                                       '{} {}'.format(query, track.album_name or '')]))
@@ -675,12 +691,13 @@ class YouTubeMatcher:
             stages.append(('youtube', lambda q=text_query: self.provider.videos(q)))
         for name, search in stages:
             try:
+                self.logger.info('Matching {}: {} search...'.format(track, name))
                 entries = search()
             except Exception as exc:
                 self.logger.debug('{} search failed for {}: {}'.format(name, track, exc))
                 self.store.record(track, 'search_failed', provider=name, reason=str(exc))
                 continue
-            yield from self._inspect_stage(track, entries, seen, rejections=rejections)
+            yield from self._inspect_stage(track, entries, seen, rejections=rejections, inspections=inspections)
         counts = Counter(rejections.values())
         summary = ''
         if counts:

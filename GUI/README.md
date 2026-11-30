@@ -95,6 +95,24 @@ blocked. Work happens in a noninteractive Python process. Its stdout and stderr
 are read asynchronously, with bounded dispatcher batches and a bounded display
 buffer. Navigation, the console, resizing and Stop remain available.
 
+Download music and Playlist sync have an **Advanced > Connection & diagnostics**
+inactivity timeout, defaulting to **15 minutes**. It counts time since the last
+downloader output, including DEBUG messages hidden in the console. It does not
+limit the total running time of an album or playlist. If a downloader stops
+responding, its processes are terminated, the Spotify item is marked failed and
+the next queue entry or playlist starts. Completed music is kept. Saved runs
+include the timed-out link in their retry queue; without saving, the final console
+report lists it. Set the timeout to **0** to disable it, or increase it for
+deliberately long request delays or processing steps. Cancelling with **Stop task**
+still stops the entire run.
+
+Savify messages in the desktop include timestamps. Matching reports its search,
+inspection and validation stages even when Show DEBUG is off; a quiet downloader
+also gets a waiting status once a minute. Repeated search results reuse the same
+video inspection for that track, while still checking any new music credits and
+all existing recording/version/duration requirements. Metadata is fetched again
+for a later track or run.
+
 **Save run files** is off by default and remembered between launches. Enable it
 before starting a task to retain its settings, full console and Savify logs,
 download summaries and retry queues in Run history. The checkbox is locked while

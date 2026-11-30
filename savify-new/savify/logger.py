@@ -13,7 +13,9 @@ class Logger:
         self.logger.setLevel(logging.DEBUG)
 
         gui = bool(os.environ.get('CONVENIFY_GUI'))
-        formatter = logging.Formatter('[%(levelname)s]\t%(message)s')
+        formatter = logging.Formatter(
+            '[%(levelname)s]\t%(asctime)s %(message)s' if gui else '[%(levelname)s]\t%(message)s',
+            datefmt='%Y-%m-%d %H:%M:%S')
 
         # The desktop filters visibility itself. Deliver every record so toggling
         # Show DEBUG also reveals messages generated before the toggle.

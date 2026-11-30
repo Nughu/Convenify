@@ -116,7 +116,7 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn("--artist-albums", second["args"])
 
     def test_numeric_boundaries_nan_and_bad_group_rejected(self):
-        for extra in ({"workers": 0}, {"workers": 1.5}, {"workers": 17}, {"match_threshold": "nan"}, {"search_results": 51}, {"group": "../../escape"}):
+        for extra in ({"workers": 0}, {"workers": 1.5}, {"workers": 17}, {"match_threshold": "nan"}, {"search_results": 51}, {"group": "../../escape"}, {"idle_timeout": -1}, {"idle_timeout": "nan"}, {"idle_timeout": "inf"}):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 worker.download_plan(self.download(**extra))
 
@@ -195,6 +195,37 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn('"event": "artifact"', output.getvalue())
         self.assertFalse((self.folder / "summary.json").exists())
         self.assertFalse((self.folder / "retry-queue.txt").exists())
+
+    def test_timeout_keeps_completed_music_and_continues_with_retry_report(self):
+        job = self.download(source="queue", queue="spotify:track:a\nspotify:track:b", save_run_files=True)
+        completed = self.folder / "completed.mp3"
+        completed.write_bytes(b"completed download fixture")
+        with patch.object(worker, "check_credentials"), patch.object(worker, "run_command", side_effect=[124, 0]) as command, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(worker.run_downloads(job, worker.download_plan(job), self.folder), 1)
+        self.assertEqual(completed.read_bytes(), b"completed download fixture")
+        self.assertEqual(command.call_count, 2)
+        self.assertEqual(command.call_args.kwargs["idle_timeout"], 900)
+        self.assertIn("--handshake", command.call_args.args[0])
+        summary = json.loads((self.folder / "summary.json").read_text())
+        self.assertEqual([item["exit_code"] for item in summary], [124, 0])
+        self.assertIn("inactivity timeout", summary[0]["error"])
+        self.assertEqual(worker.parse_queue((self.folder / "retry-queue.txt").read_text())[0]["query"], "https://open.spotify.com/track/a")
+
+    def test_timeout_is_configurable_and_can_be_disabled(self):
+        for minutes, seconds in (("2.5", 150), ("0", 0)):
+            job = self.download(idle_timeout=minutes)
+            with patch.object(worker, "check_credentials"), patch.object(worker, "run_command", return_value=0) as command, contextlib.redirect_stdout(io.StringIO()):
+                worker.run_downloads(job, worker.download_plan(job), self.folder)
+            self.assertEqual(command.call_args.kwargs["idle_timeout"], seconds)
+
+    def test_savify_waits_for_job_assignment_handshake(self):
+        with patch.object(worker, "savify_call", return_value=7) as command:
+            with patch("sys.stdin", io.StringIO("CANCEL\n")):
+                self.assertEqual(worker.main(["--savify-call", "--handshake", "query"]), 2)
+            command.assert_not_called()
+            with patch("sys.stdin", io.StringIO("START\n")):
+                self.assertEqual(worker.main(["--savify-call", "--handshake", "query"]), 7)
+            command.assert_called_once_with(["query"])
 
     def test_repair_records_survive_without_saved_run_files(self):
         workspace = self.folder / "temporary-job"
@@ -302,8 +333,8 @@ class LoggerTests(unittest.TestCase):
 
     def test_gui_delivers_debug_without_verbose_or_log_files(self):
         output = self.emit(gui=True)
-        self.assertIn("[DEBUG]\tDEBUG diagnostic fixture", output)
-        self.assertIn("[INFO]\tINFO fixture", output)
+        self.assertRegex(output, r"\[DEBUG\]\t\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} DEBUG diagnostic fixture")
+        self.assertRegex(output, r"\[INFO\]\t\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} INFO fixture")
         self.assertEqual(list(self.folder.rglob("*.log")), [])
 
     def test_gui_saved_debug_logs_use_run_folder(self):
@@ -317,7 +348,7 @@ class LoggerTests(unittest.TestCase):
     def test_cli_keeps_default_info_console_and_debug_log(self):
         output = self.emit(gui=False)
         self.assertNotIn("DEBUG diagnostic fixture", output)
-        self.assertIn("INFO fixture", output)
+        self.assertIn("[INFO]\tINFO fixture", output)
         logs = list((self.folder / "legacy").rglob("*.log"))
         self.assertEqual(len(logs), 1)
         self.assertIn("DEBUG diagnostic fixture", logs[0].read_text(encoding="utf-8"))

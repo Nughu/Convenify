@@ -140,6 +140,7 @@ class Savify:
 
     def download(self, query, query_type=Type.TRACK, create_m3u=False, artist_albums: bool = False) -> None:
         try:
+            self.logger.info('Reading Spotify metadata for {}...'.format(query))
             queue = self._parse_query(query, query_type=query_type, artist_albums=artist_albums)
             self.queue_size += len(queue)
         except (requests.exceptions.ConnectionError, URLError):
@@ -273,7 +274,9 @@ class Savify:
                 for attempt in range(self.retry + 1):
                     try:
                         with TemporaryDirectory(prefix='savify-', dir=self.path_holder.get_temp_dir()) as folder:
+                            self.logger.info('Downloading recording for {} (attempt {}): {}'.format(track, attempt + 1, match.url))
                             source = self._download_candidate(track, match, Path(folder))
+                            self.logger.info('Validating downloaded audio for {}...'.format(track))
                             actual = validate_audio(source, track, match, self.ffmpeg_location)
                             if self.audio_verifier and self.audio_verifier(source, track, match) is not True:
                                 raise AudioValidationError('The custom audio identity verifier rejected this candidate.')

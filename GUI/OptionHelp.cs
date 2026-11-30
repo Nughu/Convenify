@@ -23,6 +23,7 @@ namespace Convenify.Desktop
             { "cookies", "An optional exported cookies file for yt-dlp to use when accessing the audio source. Leave blank for normal requests without imported browser cookies." },
             { "proxy", "Route yt-dlp's download requests through this proxy URL, such as http://localhost:8080. Leave blank to use its normal connection." },
             { "request_delay", "Wait this many seconds between yt-dlp extraction requests. A delay can reduce request frequency. Leave blank to keep the downloader's default." },
+            { "idle_timeout", "Maximum minutes without any downloader output (including hidden DEBUG messages). Default 15; 0 disables the timeout. This is not a total duration limit for an album or playlist. A timeout stops that Spotify item's downloader and child processes, keeps completed music, marks the item as failed and continues with the next queue entry or playlist. Increase it if you deliberately use very long request delays or processing steps." },
             { "temp_path", "Folder for Savify's temporary data and working files. Leave blank to use its default data folder. This is separate from your finished music files." },
         };
         private static readonly Dictionary<string, string> Fields = new Dictionary<string, string> {

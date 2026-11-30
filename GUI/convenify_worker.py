@@ -19,7 +19,8 @@ import time
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "savify-new"), str(ROOT / "Savify_automation")]
+sys.path[:0] = [str(ROOT / "savify-new"), str(ROOT / "Savify_automation"), str(ROOT / "GUI")]
+from process_watchdog import TIMEOUT_EXIT_CODE, notice, stream_command
 EVENT_PREFIX = "@@CONVENIFY@@"
 FORMATS = ("mp3", "aac", "flac", "m4a", "opus", "vorbis", "wav")
 QUALITIES = ("best", "320k", "256k", "192k", "128k", "96k", "32k", "worst")
@@ -163,8 +164,10 @@ def traktor_report_dir(job, job_dir):
     return collection.with_name(collection.name + ".savify-" + job_dir.name)
 
 
-def run_command(args):
+def run_command(args, *, idle_timeout=None):
     """No shell and no stdin prompts. The desktop's Job Object owns descendants."""
+    if idle_timeout is not None:
+        return stream_command(args, cwd=ROOT, env=environment(), idle_timeout=idle_timeout)
     process = subprocess.Popen(
         [str(a) for a in args], cwd=ROOT, env=environment(), stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -223,6 +226,7 @@ def download_transport_options(job):
 
 
 def download_plan(job):
+    number(job.get("idle_timeout", 15), "Inactivity timeout in minutes", 0)
     common = common_download_options(job)
     transport = download_transport_options(job)
     output = path_value(job.get("output"), "Download folder", directory=True)
@@ -370,6 +374,7 @@ def check_credentials():
 
 def run_downloads(job, entries, job_dir):
     check_credentials()
+    idle_timeout = number(job.get("idle_timeout", 15), "Inactivity timeout in minutes", 0) * 60
     results = []
     for index, entry in enumerate(entries, 1):
         event("progress", current=index - 1, total=len(entries), message=f"Item {index} of {len(entries)}")
@@ -381,7 +386,9 @@ def run_downloads(job, entries, job_dir):
                 path_value(job["temp_path"], "Temporary folder", directory=True).mkdir(parents=True, exist_ok=True)
             # Genre behavior matches the wrapper: only newly created MP3s are tagged.
             before = {p.resolve() for p in destination.rglob("*") if p.suffix.lower() == ".mp3"} if entry.get("genre") and job.get("format", "mp3") == "mp3" else None
-            code = run_command([sys.executable, "-u", __file__, "--savify-call"] + entry["args"])
+            notice("INFO", "Starting Spotify item: " + entry["query"])
+            code = run_command([sys.executable, "-u", __file__, "--savify-call", "--handshake"] + entry["args"],
+                               idle_timeout=idle_timeout)
             if before is not None:
                 import music_tag
                 new_files = [p for p in destination.rglob("*") if p.is_file() and p.suffix.lower() == ".mp3" and p.resolve() not in before]
@@ -391,6 +398,9 @@ def run_downloads(job, entries, job_dir):
                     metadata.save()
                 print(f"Genre set on {len(new_files)} new MP3 file(s).")
             result = dict(query=entry["query"], name=entry.get("name", ""), genre=entry.get("genre", ""), line=entry.get("line"), exit_code=code)
+            if code == TIMEOUT_EXIT_CODE:
+                result["error"] = f"No downloader output for {idle_timeout / 60:g} minutes (inactivity timeout)."
+            notice("INFO", f"Spotify item finished with exit code {code}: {entry['query']}")
         except Exception as exc:
             print(f"ERROR: {exc}", flush=True)
             result = dict(query=entry["query"], genre=entry.get("genre", ""), line=entry.get("line"), exit_code=2, error=str(exc))
@@ -401,7 +411,8 @@ def run_downloads(job, entries, job_dir):
     failed = [item for item in results if item["exit_code"]]
     print(f"\nFinal report: {len(results) - len(failed)} successful, {len(failed)} needing attention.")
     for item in failed:
-        print(f"FAILED: {item['query']}" + (f" (queue line {item['line']})" if item.get("line") else ""))
+        print(f"FAILED: {item['query']}" + (f" (queue line {item['line']})" if item.get("line") else "")
+              + (f" — {item['error']}" if item.get("error") else ""))
     retry_links = [item for item in failed if item["query"].startswith("https://open.spotify.com/")]
     if retry_links and job.get("save_run_files", False):
         (job_dir / "retry-queue.txt").write_text("\n".join(item["query"] + ' genre:"' + item.get("genre", "").replace('"', "'") + '"' for item in retry_links) + "\n", encoding="utf-8")
@@ -509,6 +520,10 @@ def savify_call(arguments):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["--savify-call"]:
+        if argv[1:2] == ["--handshake"]:
+            if sys.stdin.readline().strip() != "START":
+                return 2
+            return savify_call(argv[2:])
         return savify_call(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job", type=Path)

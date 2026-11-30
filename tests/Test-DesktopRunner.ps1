@@ -58,6 +58,16 @@ try {
     if ($result.Code -ne 0 -or -not $saved.Contains('Output line 9999') -or -not ($result.Lines | Where-Object { $_.StartsWith('@@CONVENIFY@@') })) { throw 'Flood output, structured events or completion was lost.' }
     Write-Output 'PASS bounded output buffer and complete disk log'
 
+    [IO.File]::WriteAllText($jobPath, '{"mode":"watchdog"}', $utf8)
+    $runner.Start($root, $fixture, $jobPath, $null)
+    $result = Wait-Runner $runner
+    if ($result.Code -ne 0 -or -not ($result.Lines -contains 'WATCHDOG_RECOVERED')) { throw 'A download timeout did not recover inside the desktop Job Object.' }
+    $childLines = @($result.Lines | Where-Object { $_ -match '^CHILD_PID=(\d+)$' })
+    if ($childLines.Count -ne 1) { throw 'The stalled download fixture did not launch a child.' }
+    $timedOutChildId = [int]($childLines[0].Substring('CHILD_PID='.Length))
+    if (Get-Process -Id $timedOutChildId -ErrorAction SilentlyContinue) { throw 'Timeout recovery left a downloader child process alive.' }
+    Write-Output 'PASS nested download timeout kills descendants and continues the run'
+
     [IO.File]::WriteAllText($jobPath, '{"mode":"cancel"}', $utf8)
     $runner.Start($root, $fixture, $jobPath, (Join-Path $testFolder 'cancel.log'))
     $childId = $null
